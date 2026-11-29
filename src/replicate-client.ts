@@ -1,6 +1,6 @@
 import sharp from 'sharp';
 import Replicate from 'replicate';
-import { toApiOptions, coerceOutputToBuffer } from './replicate-output.js';
+import { coerceOutputToBuffer } from './replicate-output.js';
 import { applyOutputFormat } from './services/image-format.js';
 import { DefaultsManager } from './model-manager.js';
 
@@ -44,11 +44,9 @@ export class ReplicateClient {
 
   /** Generate an image with a Flux model, re-encoded to the requested format. */
   async generateImage(prompt: string, options: any = {}, modelId?: string): Promise<Buffer> {
+    const model = modelId || options.model || this.getDefault('model');
     try {
-      const apiOptions = toApiOptions(options);
-
-      const mergedOptions = { ...options, ...apiOptions };
-      const { modelId: selectedModelId, input } = this.defaultsManager.prepareModelInput(prompt, mergedOptions);
+      const { modelId: selectedModelId, input } = this.defaultsManager.prepareModelInput(prompt, { ...options, model });
 
       console.error(`Using model: ${selectedModelId}`);
       console.error(`Input parameters: ${JSON.stringify(input, null, 2)}`);
@@ -60,7 +58,7 @@ export class ReplicateClient {
       const imageData = await coerceOutputToBuffer(output);
 
       // Re-encode so Printify always gets a valid image in the requested format.
-      const processedBuffer = await applyOutputFormat(sharp(imageData), apiOptions.output_format).toBuffer();
+      const processedBuffer = await applyOutputFormat(sharp(imageData), input.output_format).toBuffer();
       console.error(`Image processed successfully, buffer size: ${processedBuffer.length} bytes`);
 
       return processedBuffer;
@@ -69,7 +67,7 @@ export class ReplicateClient {
         message: error.message,
         prompt,
         options: JSON.stringify(options),
-        modelId: modelId || this.getDefault('model')
+        modelId: model
       };
 
       throw new Error(

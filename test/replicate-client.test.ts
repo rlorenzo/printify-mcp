@@ -33,6 +33,18 @@ describe('ReplicateClient.generateImage', () => {
     expect((await sharp(out).metadata()).format).toBe('webp');
   });
 
+  it('encodes with the stored default format when none is passed', async () => {
+    const c = clientWith(vi.fn(async () => await png()));
+    c.setDefault('outputFormat', 'webp');
+    expect((await sharp(await c.generateImage('x')).metadata()).format).toBe('webp');
+  });
+
+  it('runs the modelId argument over options and defaults', async () => {
+    const run = vi.fn(async () => await png());
+    await clientWith(run).generateImage('x', { model: 'black-forest-labs/flux-1.1-pro-ultra' }, 'black-forest-labs/flux-1.1-pro');
+    expect(run.mock.calls[0][0]).toBe('black-forest-labs/flux-1.1-pro');
+  });
+
   // The thrown error must name the prompt and model so a caller can tell which
   // request failed, with the original attached as the cause.
   it('wraps a model failure with request detail', async () => {

@@ -5,7 +5,8 @@ WORKDIR /app
 
 # Copy package files and install dependencies
 COPY package*.json ./
-RUN npm install --no-optional
+# Optional packages stay enabled: Sharp's native binary is one.
+RUN npm ci
 
 # Copy source code
 COPY . .

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `create_order` requires `confirm: true`: a shop with automatic order
+  approval sends the order to production and charges the account by itself.
+- A `PRINTIFY_SHOP_ID` the API key cannot access no longer falls back to the
+  first shop; no shop is selected until it is fixed or `switch_shop` is used.
+- Explicit `width`/`height` are sent to Flux 1.1 Pro as a custom aspect ratio
+  and rejected for Flux 1.1 Pro Ultra, which does not accept them.
+- Image uploads no longer need a selected shop.
+
+### Fixed
+- The Docker image installs Sharp's native binary, and the Compose service
+  no longer allocates a TTY that mixed logs into the MCP stream.
+- Product and catalog ids are validated before they reach a request path.
+- `publish_product` sends its publish flags when `publishDetails` is omitted.
+- Flat-map `update_product` keeps print-area backgrounds and stays on one
+  shop when `switch_shop` runs mid-update.
+- `generate_image` no longer truncates a file before confirming it is inside
+  `ALLOWED_FILE_DIR`, and a named pipe as an upload path no longer hangs the
+  server.
+- `ReplicateClient.generateImage` honours its `modelId` argument and the
+  stored `outputFormat` default.
+
 ## [0.2.0] - 2026-09-28
 
 ### Added

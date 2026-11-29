@@ -59,6 +59,14 @@ describe('initializeClients', () => {
     expect(setShopId).toHaveBeenCalledWith('7');
   });
 
+  it('selects no shop when the configured one is unavailable', async () => {
+    vi.spyOn(PrintifyAPI.prototype, 'initialize').mockResolvedValue(shops as any);
+    vi.spyOn(PrintifyAPI.prototype, 'getCurrentShop').mockReturnValue(null as any);
+    const setShopId = vi.spyOn(PrintifyAPI.prototype, 'setShopId').mockImplementation(() => {});
+    await initializeClients(ctx(), { PRINTIFY_API_KEY: 'k', PRINTIFY_SHOP_ID: 'stale' });
+    expect(setShopId).not.toHaveBeenCalled();
+  });
+
   it('tolerates an account with no shops', async () => {
     vi.spyOn(PrintifyAPI.prototype, 'initialize').mockResolvedValue([] as any);
     vi.spyOn(PrintifyAPI.prototype, 'getCurrentShop').mockReturnValue(null as any);

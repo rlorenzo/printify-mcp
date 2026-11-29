@@ -135,6 +135,8 @@ function mergePrintAreas(existingAreas: any[], printAreasData: Record<string, an
 
     return {
       variant_ids: area.variant_ids ?? [],
+      // The update replaces the whole group, so its background must be resent.
+      ...(area.background ? { background: area.background } : {}),
       placeholders: [...placeholders, ...incoming.filter((ph: any) => !present.has(ph.position))]
     };
   });
@@ -203,7 +205,7 @@ export class PrintifyAPI {
     return this.shopId;
   }
 
-  /** Fetch shops and select the first one when no shop ID was given. */
+  /** Fetch shops; select the first when no shop ID was given, and drop a given one that is not among them. */
   async initialize(): Promise<PrintifyShop[]> {
     console.error('Initializing Printify API client...');
 
@@ -218,6 +220,12 @@ export class PrintifyAPI {
 
     if (this.shops.length > 0 && !this.shopId) {
       this.setShopId(this.shops[0].id.toString());
+    } else if (this.shopId && !this.getCurrentShop()) {
+      // The lookup worked and the configured shop is not there. Unbind it, so
+      // direct calls fail in requireShopId instead of reaching a shop this
+      // client reports as unselected.
+      console.error(`Configured shop ${this.shopId} is not among this API key's shops; no shop is selected.`);
+      this.setShopId('');
     }
 
     return this.shops;
@@ -273,6 +281,7 @@ export class PrintifyAPI {
 
   async getProduct(productId: string) {
     this.requireShopId();
+    productId = pathId(productId, 'productId');
     try {
       return await this.client.products.getOne(productId);
     } catch (error) {
@@ -320,6 +329,10 @@ export class PrintifyAPI {
 
   async updateProduct(productId: string, productData: any) {
     this.requireShopId();
+    productId = pathId(productId, 'productId');
+    // One shop-bound client for the lookup and the write: switch_shop
+    // replaces this.client, and it can run while the lookup is awaited.
+    const client = this.client;
 
     try {
       const formattedData = { ...productData };
@@ -329,7 +342,7 @@ export class PrintifyAPI {
 
       const printAreasData = productData.print_areas || productData.printAreas;
       if (!printAreasData) {
-        return await this.client.products.updateOne(productId, formattedData);
+        return await client.products.updateOne(productId, formattedData);
       }
 
       // Only the API's own key goes out.
@@ -345,7 +358,7 @@ export class PrintifyAPI {
         // fetched; without it the update would attach artwork to nothing.
         let currentProduct: any;
         try {
-          currentProduct = await this.client.products.getOne(productId);
+          currentProduct = await client.products.getOne(productId);
         } catch (error) {
           console.error(`Error fetching current product ${productId}:`, describeError(error));
           throw new Error(
@@ -371,7 +384,7 @@ export class PrintifyAPI {
       }
 
       console.error(`Updating product ${productId} with formatted data:`, JSON.stringify(formattedData, null, 2));
-      return await this.client.products.updateOne(productId, formattedData);
+      return await client.products.updateOne(productId, formattedData);
     } catch (error) {
       console.error(`Error updating product ${productId}:`, describeError(error));
       throw this.enhanceError(error, productData);
@@ -380,6 +393,7 @@ export class PrintifyAPI {
 
   async deleteProduct(productId: string) {
     this.requireShopId();
+    productId = pathId(productId, 'productId');
     try {
       return await this.client.products.deleteOne(productId);
     } catch (error) {
@@ -390,6 +404,7 @@ export class PrintifyAPI {
 
   async publishProduct(productId: string, publishData: any) {
     this.requireShopId();
+    productId = pathId(productId, 'productId');
     try {
       return await this.client.products.publishOne(productId, publishData);
     } catch (error) {
@@ -408,6 +423,7 @@ export class PrintifyAPI {
   }
 
   async getBlueprint(blueprintId: string) {
+    blueprintId = catalogId(blueprintId, 'blueprintId');
     try {
       return await this.client.catalog.getBlueprint(blueprintId);
     } catch (error) {
@@ -417,6 +433,7 @@ export class PrintifyAPI {
   }
 
   async getPrintProviders(blueprintId: string) {
+    blueprintId = catalogId(blueprintId, 'blueprintId');
     try {
       return await this.client.catalog.getBlueprintProviders(blueprintId);
     } catch (error) {
@@ -431,6 +448,8 @@ export class PrintifyAPI {
    * goes through the SDK's own authenticated request.
    */
   async getVariants(blueprintId: string, printProviderId: string, options: { showOutOfStock?: boolean } = {}) {
+    blueprintId = catalogId(blueprintId, 'blueprintId');
+    printProviderId = catalogId(printProviderId, 'printProviderId');
     try {
       if (!options.showOutOfStock) {
         return await this.client.catalog.getBlueprintVariants(blueprintId, printProviderId);
@@ -510,7 +529,7 @@ export class PrintifyAPI {
     }
   }
 
-  /** Create an order. Printify holds it as a draft until it is sent to production. */
+  /** Create an order. It stays on hold only while the shop's order approval is manual. */
   async createOrder(data: any) {
     const shopId = this.requireShopId();
     try {

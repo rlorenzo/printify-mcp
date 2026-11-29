@@ -214,9 +214,12 @@ describe('create_order shipping methods', () => {
     let sent: any;
     const h = harness({ printifyClient: fakePrintify({ createOrder: async (data: any) => { sent = data; return { id: 'o' }; } }) });
     const address = { firstName: 'A', lastName: 'B', address1: '1 St', city: 'C', zip: '1', country: 'US' };
-    await expect(h.callParsed('create_order', { lineItems: [{ sku: 'S', quantity: 1 }], address, shippingMethod: 'express' })).rejects.toThrow();
-    const res = await h.callParsed('create_order', { lineItems: [{ sku: 'S', quantity: 1 }], address, shippingMethod: 'printify_express' });
+    await expect(h.callParsed('create_order', { lineItems: [{ sku: 'S', quantity: 1 }], address, shippingMethod: 'express', confirm: true })).rejects.toThrow();
+    const res = await h.callParsed('create_order', { lineItems: [{ sku: 'S', quantity: 1 }], address, shippingMethod: 'printify_express', confirm: true });
     expect(res.isError).toBeFalsy();
+    expect(sent).not.toHaveProperty('confirm');
+    // Auto-approving shops charge without send_order_to_production.
+    await expect(h.callParsed('create_order', { lineItems: [{ sku: 'S', quantity: 1 }], address })).rejects.toThrow();
     expect(sent.shipping_method).toBe(3);
     expect(sent.is_printify_express).toBe(true);
   });

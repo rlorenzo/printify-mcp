@@ -104,6 +104,14 @@ let warnedDefaultDir = false;
  * are compared by realpath so a symlink inside the directory cannot escape it.
  */
 export function validateFilePath(filePath: string, operation: 'read' | 'write'): string {
+  return confine(filePath, operation).resolved;
+}
+
+/** validateFilePath, plus the symlink-free paths of the sandbox root and the target. */
+function confine(
+  filePath: string,
+  operation: 'read' | 'write'
+): { resolved: string; realBase: string; realTarget: string } {
   if (!process.env.ALLOWED_FILE_DIR && !warnedDefaultDir) {
     warnedDefaultDir = true;
     console.error(`ALLOWED_FILE_DIR is not set; file access is confined to the working directory "${process.cwd()}".`);
@@ -112,9 +120,11 @@ export function validateFilePath(filePath: string, operation: 'read' | 'write'):
   const resolved = path.resolve(filePath);
 
   let inside = false;
+  let realBase = '';
+  let realTarget = '';
   try {
-    const realBase = realpathNearest(baseDir);
-    const realTarget = realpathNearest(resolved);
+    realBase = realpathNearest(baseDir);
+    realTarget = realpathNearest(resolved);
     const prefix = realBase.endsWith(path.sep) ? realBase : realBase + path.sep;
     inside = realTarget === realBase || realTarget.startsWith(prefix);
   } catch {
@@ -149,7 +159,7 @@ export function validateFilePath(filePath: string, operation: 'read' | 'write'):
     );
   }
 
-  return resolved;
+  return { resolved, realBase, realTarget };
 }
 
 /**
@@ -167,6 +177,99 @@ export function normalizeFileUri(source: string): string {
 }
 
 /**
+ * Linux only: open `realTarget` by walking down from the sandbox root one
+ * component at a time, each opened relative to the directory descriptor
+ * before it (through /proc/self/fd, Node's stand-in for openat) and never
+ * through a symlink. The object opened is therefore inside the sandbox by
+ * construction: a component swapped for a symlink fails the walk (ELOOP or
+ * ENOTDIR, depending on the kernel) instead of redirecting it, and nothing is
+ * opened, created or truncated outside. With `mkdirs`, missing directories
+ * are created the same way.
+ *
+ * Not covered, as with openat itself: a directory renamed out of the sandbox
+ * after its descriptor is opened takes the walk with it. That needs a process
+ * with write access to the outside destination as well, which could already
+ * create files there itself.
+ */
+function openBeneath(realBase: string, realTarget: string, flags: number, mkdirs: boolean): number {
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
+  // "." when the target is the root itself.
+  const parts = (path.relative(realBase, realTarget) || '.').split(path.sep);
+  const name = parts.pop();
+
+  let dir = fs.openSync(realBase, O_RDONLY | O_DIRECTORY);
+  try {
+    for (const part of parts) {
+      const child = `/proc/self/fd/${dir}/${part}`;
+      // An existing directory is left alone; a symlink fails the open below.
+      if (mkdirs) fs.mkdirSync(child, { recursive: true });
+      const next = fs.openSync(child, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      fs.closeSync(dir);
+      dir = next;
+    }
+    return fs.openSync(`/proc/self/fd/${dir}/${name}`, flags | O_NOFOLLOW);
+  } finally {
+    fs.closeSync(dir);
+  }
+}
+
+/**
+ * Open a path confined to ALLOWED_FILE_DIR. On Linux the open is
+ * directory-relative (openBeneath) and fails closed without procfs. Node has
+ * no openat or O_RESOLVE_BENEATH, so elsewhere the path is opened by name
+ * with O_NOFOLLOW and callers rely on verifyOpened; see there for the limit.
+ */
+function openInSandbox(filePath: string, mode: 'read' | 'write', flags: number): { fd: number; resolved: string } {
+  const { resolved, realBase, realTarget } = confine(filePath, mode);
+  const write = mode === 'write';
+  try {
+    if (process.platform === 'linux') {
+      if (!fs.existsSync('/proc/self/fd')) {
+        throw new Error(`File ${mode} denied: /proc is unavailable, so "${previewText(filePath)}" cannot be opened safely.`);
+      }
+      // The root is operator-configured, so trusted; the walk creates the rest.
+      if (write) fs.mkdirSync(realBase, { recursive: true });
+      return { fd: openBeneath(realBase, realTarget, flags, write), resolved };
+    }
+    if (write) ensureDirectoryExists(path.dirname(resolved));
+    return { fd: fs.openSync(resolved, flags | (fs.constants.O_NOFOLLOW || 0)), resolved };
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(`File not found: ${previewText(filePath)}`, { cause: error });
+    }
+    if (error?.code === 'ELOOP' || error?.code === 'ENOTDIR') {
+      throw new Error(
+        `File ${mode} denied: "${previewText(filePath)}" is a symbolic link, or its path crosses one or a non-directory.`,
+        { cause: error }
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * The open descriptor's stats, once the path still passes the sandbox check
+ * and still names the file held open; otherwise something was swapped
+ * between check and open.
+ *
+ * Off Linux this is the only defence against a swapped parent directory, and
+ * it is not airtight: both checks look the path up again, so a process that
+ * swaps the parent out for the open, back for the re-validation and out again
+ * for the stat passes both, and a write's O_CREAT may already have left an
+ * empty file outside. That takes a local process able to write inside
+ * ALLOWED_FILE_DIR. On Linux openInSandbox rules it out before this runs.
+ */
+function verifyOpened(fd: number, filePath: string, resolved: string, mode: 'read' | 'write'): fs.Stats {
+  const stats = fs.fstatSync(fd);
+  validateFilePath(filePath, mode);
+  const current = fs.statSync(resolved);
+  if (current.dev !== stats.dev || current.ino !== stats.ino) {
+    throw new Error(`File ${mode} denied: "${previewText(filePath)}" changed while it was being opened.`);
+  }
+  return stats;
+}
+
+/**
  * Open a file confined to ALLOWED_FILE_DIR, checking the file actually opened
  * rather than only the path. The caller owns the returned descriptor and must
  * close it.
@@ -174,11 +277,12 @@ export function normalizeFileUri(source: string): string {
  * validateFilePath checks a path at one moment; opening that path again by
  * name later (sharp(path), readFileSync(path), openSync(path)) re-resolves it,
  * so a file or a parent directory swapped for a symlink in between would be
- * followed out of the sandbox. Here the file is opened once -- with
- * O_NOFOLLOW, which refuses a swapped final component on POSIX -- then the
- * path is re-validated and must still name the very file that was opened
- * (same device and inode), which catches a swapped parent directory. Anything
- * read afterwards goes through the descriptor, never the name again.
+ * followed out of the sandbox. Here the file is opened once through
+ * openInSandbox -- directory-relative on Linux; elsewhere with O_NOFOLLOW,
+ * which refuses a swapped final component on POSIX -- then the path is
+ * re-validated and must still name the very file that was opened (same
+ * device and inode); see verifyOpened for how far that holds off Linux.
+ * Anything read afterwards goes through the descriptor, never the name again.
  *
  * On a filesystem that reports no inode numbers (0 for both sides) the
  * identity check cannot tell files apart and the re-validation is what
@@ -188,32 +292,12 @@ export function normalizeFileUri(source: string): string {
  * they can reach the model, and resolving a relative path prefixes the cwd.
  */
 export function openConfined(filePath: string): { fd: number; resolved: string; stats: fs.Stats } {
-  const resolved = validateFilePath(filePath, 'read');
-
-  let fd: number;
-  try {
-    fd = fs.openSync(resolved, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') {
-      throw new Error(`File not found: ${previewText(filePath)}`, { cause: error });
-    }
-    if (error?.code === 'ELOOP') {
-      throw new Error(`File read denied: "${previewText(filePath)}" is a symbolic link.`, { cause: error });
-    }
-    throw error;
-  }
+  // O_NONBLOCK: opening a named pipe with no writer would otherwise block
+  // the whole server. Callers reject non-regular files from `stats`.
+  const { fd, resolved } = openInSandbox(filePath, 'read', fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
 
   try {
-    const stats = fs.fstatSync(fd);
-
-    // The path must still pass the sandbox check and still name the file we
-    // hold open; otherwise something was swapped between check and open.
-    validateFilePath(filePath, 'read');
-    const current = fs.statSync(resolved);
-    if (current.dev !== stats.dev || current.ino !== stats.ino) {
-      throw new Error(`File read denied: "${previewText(filePath)}" changed while it was being opened.`);
-    }
-    return { fd, resolved, stats };
+    return { fd, resolved, stats: verifyOpened(fd, filePath, resolved, 'read') };
   } catch (error) {
     fs.closeSync(fd);
     throw error;
@@ -243,6 +327,34 @@ export function readConfinedFile(filePath: string, maxBytes: number): { resolved
       throw new Error(fileTooLargeMessage(stats.size, maxBytes));
     }
     return { resolved, data: fs.readFileSync(fd) };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Write a whole file confined to ALLOWED_FILE_DIR, the write-side twin of
+ * openConfined: open without truncating, confirm the opened file is a regular
+ * file still named by a path inside the sandbox (same device and inode), and
+ * only then truncate and write through the descriptor. A parent directory
+ * swapped for a symlink between check and open therefore costs an existing
+ * outside target nothing. On Linux nothing is created outside either;
+ * verifyOpened documents the race that remains elsewhere.
+ */
+export function writeConfinedFile(filePath: string, data: Buffer): string {
+  const { fd, resolved } = openInSandbox(
+    filePath,
+    'write',
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NONBLOCK || 0)
+  );
+  try {
+    if (!verifyOpened(fd, filePath, resolved, 'write').isFile()) {
+      throw new Error(`File write denied: "${previewText(filePath)}" is not a regular file.`);
+    }
+    fs.ftruncateSync(fd);
+    // writeFileSync loops until the whole buffer is written.
+    fs.writeFileSync(fd, data);
+    return resolved;
   } finally {
     fs.closeSync(fd);
   }

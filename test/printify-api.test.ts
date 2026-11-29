@@ -291,6 +291,34 @@ describe('updateProduct', () => {
       .toEqual(['img_new', 'img_new', 'img_new']);
   });
 
+  it('keeps a group background when merging artwork', async () => {
+    const { instance, updateOne, getOne } = api();
+    const product: any = threeGroupProduct();
+    product.print_areas[0].background = '#ff0000';
+    getOne.mockResolvedValue(product);
+
+    await instance.updateProduct('prod_9', { printAreas: { front: { position: 'front', imageId: 'img_new' } } });
+
+    const areas = updateOne.mock.calls[0][1].print_areas;
+    expect(areas[0].background).toBe('#ff0000');
+    expect(areas[1]).not.toHaveProperty('background');
+  });
+
+  // switch_shop swaps the SDK client; the write must use the one the lookup used.
+  it('writes through the client that fetched the product', async () => {
+    const { instance, updateOne, getOne } = api();
+    getOne.mockImplementation(async () => { instance.setShopId('999'); return threeGroupProduct() as any; });
+
+    await instance.updateProduct('prod_9', { printAreas: { front: { position: 'front', imageId: 'img_new' } } });
+    expect(updateOne).toHaveBeenCalledOnce();
+  });
+
+  it.each(['getProduct', 'deleteProduct', 'publishProduct', 'updateProduct'] as const)(
+    '%s rejects a product id with URL syntax', async (method) => {
+      const { instance } = api();
+      await expect((instance as any)[method]('abc/../../x', {})).rejects.toThrow(/plain id/);
+    });
+
   it('leaves placements the update did not mention alone', async () => {
     const { instance, updateOne, getOne } = api();
     getOne.mockResolvedValue(threeGroupProduct() as any);
@@ -644,6 +672,22 @@ describe('initialize and getShops', () => {
     expect(instance.getCurrentShopId()).toBe('11');
   });
 
+  // Left bound, direct calls would reach a shop getCurrentShop() calls unselected.
+  it('unbinds a configured shop id the account does not have', async () => {
+    const instance = new PrintifyAPI('t', '99');
+    (instance as any).client = { shops: { list: vi.fn(async () => shops) } };
+    await instance.initialize();
+    expect(instance.getCurrentShopId()).toBeFalsy();
+    await expect(instance.getProducts()).rejects.toThrow(/Shop ID is not set/);
+  });
+
+  it('unbinds a configured shop id when the account has no shops', async () => {
+    const instance = new PrintifyAPI('t', '99');
+    (instance as any).client = { shops: { list: vi.fn(async () => []) } };
+    await instance.initialize();
+    expect(instance.getCurrentShopId()).toBeFalsy();
+  });
+
   it('tolerates a non-array response', async () => {
     const instance = new PrintifyAPI('t');
     (instance as any).client = { shops: { list: vi.fn(async () => null) } };
@@ -847,12 +891,11 @@ describe('getVariants', () => {
   });
 
   // The ids come from the model; they must not be able to reshape the path.
-  it('encodes the ids in the request path', async () => {
+  it.each([{ showOutOfStock: true }, {}])('rejects ids that are not numeric (%o)', async (options) => {
     const request = vi.fn(async () => ({ variants: [] }));
     const { instance } = api({ catalog: { request } });
-    await instance.getVariants('12/../../shops', '29?x=1', { showOutOfStock: true });
-    expect(request.mock.calls[0][0]).toBe(
-      '/v1/catalog/blueprints/12%2F..%2F..%2Fshops/print_providers/29%3Fx%3D1/variants.json'
-    );
+    await expect(instance.getVariants('12/../../shops', '29', options)).rejects.toThrow(/numeric id/);
+    await expect(instance.getVariants('12', '29?x=1', options)).rejects.toThrow(/numeric id/);
+    expect(request).not.toHaveBeenCalled();
   });
 });

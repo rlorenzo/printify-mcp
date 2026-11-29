@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { listProducts, getProduct, setPublishSucceeded, setPublishFailed, notifyUnpublished } from '../src/services/printify-products.js';
+import { listProducts, getProduct, publishProduct, setPublishSucceeded, setPublishFailed, notifyUnpublished } from '../src/services/printify-products.js';
 
 function fakeClient(overrides: Record<string, any> = {}) {
   return {
@@ -208,6 +208,17 @@ describe('getProduct', () => {
     const client = productClient(fakeProduct(), { getCurrentShop: () => null });
     const result = await getProduct(client, 'prod1');
     expect(result.success).toBe(false);
+  });
+});
+
+describe('publishProduct', () => {
+  // The API requires all five flags; with publishDetails omitted nothing was sent.
+  it('sends every publish flag, defaulting to true', async () => {
+    const client = fakeClient({ publishProduct: vi.fn(async () => ({})) });
+    await publishProduct(client, 'p1');
+    await publishProduct(client, 'p1', { tags: false });
+    const all = { title: true, description: true, images: true, variants: true, tags: true };
+    expect(client.publishProduct.mock.calls).toEqual([['p1', all], ['p1', { ...all, tags: false }]]);
   });
 });
 

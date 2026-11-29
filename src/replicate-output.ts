@@ -1,7 +1,5 @@
 /**
- * Option mapping and output coercion for the Replicate client.
- *
- * Both are branch-heavy by nature; keeping them here means the branching is
+ * Output coercion for the Replicate client, kept here so its branching is
  * unit-testable instead of buried inside generateImage's network call.
  */
 import axios from 'axios';
@@ -10,44 +8,6 @@ import axios from 'axios';
 async function download(url: string): Promise<Buffer> {
   const response = await axios.get(url, { responseType: 'arraybuffer' });
   return Buffer.from(response.data);
-}
-
-/**
- * Translate camelCase tool options to the snake_case names the API expects.
- *
- * Options with a meaningful zero or false (seed, safetyTolerance and the
- * model-specific flags) use a defined check; the rest use a truthy check.
- */
-export function toApiOptions(options: any = {}): Record<string, any> {
-  const api: Record<string, any> = {};
-
-  const truthy: Array<[string, string]> = [
-    ['aspectRatio', 'aspect_ratio'],
-    ['width', 'width'],
-    ['height', 'height'],
-    ['numInferenceSteps', 'num_inference_steps'],
-    ['guidanceScale', 'guidance_scale'],
-    ['negativePrompt', 'negative_prompt']
-  ];
-  for (const [from, to] of truthy) {
-    if (options[from]) api[to] = options[from];
-  }
-
-  const defined: Array<[string, string]> = [
-    ['seed', 'seed'],
-    ['safetyTolerance', 'safety_tolerance'],
-    ['promptUpsampling', 'prompt_upsampling'],
-    ['outputQuality', 'output_quality'],
-    ['raw', 'raw'],
-    ['imagePromptStrength', 'image_prompt_strength']
-  ];
-  for (const [from, to] of defined) {
-    if (options[from] !== undefined) api[to] = options[from];
-  }
-
-  api.output_format = options.outputFormat || 'png';
-
-  return api;
 }
 
 /**

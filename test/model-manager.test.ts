@@ -154,11 +154,15 @@ describe('prepareModelInput dimension resolution', () => {
     expect(input).not.toHaveProperty('width');
   });
 
-  it('uses explicit width and height when no aspectRatio is given', () => {
-    const { input } = dm.prepareModelInput('x', { width: 800, height: 600 });
-    expect(input.width).toBe(800);
-    expect(input.height).toBe(600);
-    expect(input).not.toHaveProperty('aspect_ratio');
+  // Pro ignores width/height unless aspect_ratio is "custom".
+  it('sends explicit width and height to Pro as a custom ratio', () => {
+    const { input } = dm.prepareModelInput('x', { model: PRO, width: 800, height: 600 });
+    expect(input).toMatchObject({ aspect_ratio: 'custom', width: 800, height: 600 });
+  });
+
+  // Ultra has no width/height inputs; fail before the paid request.
+  it('rejects explicit width and height for Ultra', () => {
+    expect(() => dm.prepareModelInput('x', { width: 800, height: 600 })).toThrow(/does not accept width\/height/);
   });
 
   it('falls back to the default aspectRatio', () => {
@@ -168,10 +172,8 @@ describe('prepareModelInput dimension resolution', () => {
   it('falls back to default width and height when no default aspectRatio exists', () => {
     dm.setDefault('width', 640);
     dm.setDefault('height', 480);
-    const { input } = dm.prepareModelInput('x');
-    expect(input.width).toBe(640);
-    expect(input.height).toBe(480);
-    expect(input).not.toHaveProperty('aspect_ratio');
+    const { input } = dm.prepareModelInput('x', { model: PRO });
+    expect(input).toMatchObject({ aspect_ratio: 'custom', width: 640, height: 480 });
   });
 
   it('falls back to 1:1 when defaults hold neither a ratio nor a full size', () => {

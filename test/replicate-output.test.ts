@@ -1,42 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { toApiOptions, coerceOutputToBuffer } from '../src/replicate-output.js';
+import { coerceOutputToBuffer } from '../src/replicate-output.js';
 
 vi.mock('axios', () => ({
   default: { get: vi.fn(async (url: string) => ({ data: Buffer.from(`bytes-from:${url}`) })) }
 }));
 const axios = (await import('axios')).default as any;
 beforeEach(() => axios.get.mockClear());
-
-describe('toApiOptions', () => {
-  it('always sets output_format, defaulting to png', () => {
-    expect(toApiOptions().output_format).toBe('png');
-    expect(toApiOptions({ outputFormat: 'webp' }).output_format).toBe('webp');
-  });
-
-  it('renames camelCase options to snake_case', () => {
-    expect(toApiOptions({
-      aspectRatio: '16:9', numInferenceSteps: 30, guidanceScale: 8,
-      negativePrompt: 'blur', imagePromptStrength: 0.5
-    })).toMatchObject({
-      aspect_ratio: '16:9', num_inference_steps: 30, guidance_scale: 8,
-      negative_prompt: 'blur', image_prompt_strength: 0.5
-    });
-  });
-
-  // seed 0, safety 0 and false flags are meaningful and must survive.
-  it.each([['seed', 0, 'seed'], ['safetyTolerance', 0, 'safety_tolerance'],
-           ['promptUpsampling', false, 'prompt_upsampling'], ['raw', false, 'raw'],
-           ['outputQuality', 0, 'output_quality']])(
-    'preserves falsy-but-defined %s', (from, value, to) => {
-      expect(toApiOptions({ [from]: value })[to]).toBe(value);
-    });
-
-  it('drops truthy-checked options when falsy', () => {
-    const o = toApiOptions({ width: 0, negativePrompt: '' });
-    expect(o).not.toHaveProperty('width');
-    expect(o).not.toHaveProperty('negative_prompt');
-  });
-});
 
 describe('coerceOutputToBuffer', () => {
   it.each([[null], [undefined]])('rejects %s output', async (v) => {

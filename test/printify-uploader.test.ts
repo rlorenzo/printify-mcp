@@ -65,9 +65,10 @@ describe('uploadImageToPrintify', () => {
     expect(c.uploadImage).toHaveBeenCalledWith('ok.png', f);
   });
 
-  it('fails when no shop is selected', async () => {
+  // Uploads are account-level.
+  it('uploads when no shop is selected', async () => {
     const r = await uploadImageToPrintify(client({ getCurrentShop: () => null }), 'a.png', 'https://a/b.png');
-    expect(r.success).toBe(false);
+    expect(r.success).toBe(true);
   });
 
   it('fails for a missing file', async () => {

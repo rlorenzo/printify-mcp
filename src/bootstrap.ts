@@ -46,6 +46,9 @@ export async function initializeClients(
       if (currentShop) {
         console.error(`Printify SDK client initialized with shop: ${currentShop.title} (ID: ${currentShop.id})`);
         console.error(`Shop selection: ${env.PRINTIFY_SHOP_ID ? 'From environment variable' : 'Automatically selected first shop'}`);
+      } else if (env.PRINTIFY_SHOP_ID) {
+        // Never fall back to another shop: a mutation would land in the wrong one.
+        console.error(`PRINTIFY_SHOP_ID "${env.PRINTIFY_SHOP_ID}" is not among the shops this API key can access, so no shop is selected. Fix PRINTIFY_SHOP_ID or use list_shops and switch_shop.`);
       } else if (shops.length > 0) {
         console.error(`Printify SDK client initialized, but no shop was selected. Available shops: ${shops.length}`);
         ctx.printifyClient.setShopId(shops[0].id.toString());
