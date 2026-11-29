@@ -257,7 +257,10 @@ export async function publishProduct(
     },
     async () => {
       const currentShop = requireShop(printifyClient);
-      const result = await printifyClient.publishProduct(productId, publishDetails);
+      // The API requires all five flags, and an omitted publishDetails skips the schema's defaults.
+      const result = await printifyClient.publishProduct(productId, {
+        title: true, description: true, images: true, variants: true, tags: true, ...publishDetails
+      });
 
       return {
         result,

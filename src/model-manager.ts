@@ -118,9 +118,11 @@ export class DefaultsManager {
   prepareModelInput(prompt: string, options: any = {}): { modelId: string, input: any } {
     const selectedModelId = options.model || this.defaults.model;
 
+    const isUltra = selectedModelId === "black-forest-labs/flux-1.1-pro-ultra";
+
     const input: any = { prompt };
 
-    if (selectedModelId === "black-forest-labs/flux-1.1-pro-ultra") {
+    if (isUltra) {
       input.raw = options.raw !== undefined ? options.raw : this.defaults.raw;
 
       if (options.imagePromptStrength !== undefined) {
@@ -135,18 +137,22 @@ export class DefaultsManager {
     }
 
     // Aspect ratio or dimensions, never both: explicit options, then defaults, then 1:1.
-    if (options.aspectRatio) {
-      input.aspect_ratio = options.aspectRatio;
-    } else if (options.width && options.height) {
-      input.width = options.width;
-      input.height = options.height;
-    } else if (this.defaults.aspectRatio) {
-      input.aspect_ratio = this.defaults.aspectRatio;
-    } else if (this.defaults.width && this.defaults.height) {
-      input.width = this.defaults.width;
-      input.height = this.defaults.height;
-    } else {
+    const size = [options, this.defaults].find((o) => o.aspectRatio || (o.width && o.height)) ?? {};
+    if (size.aspectRatio) {
+      input.aspect_ratio = size.aspectRatio;
+    } else if (!size.width) {
       input.aspect_ratio = "1:1";
+    } else if (isUltra) {
+      // Thrown before the paid request: Ultra has no width/height inputs.
+      throw new Error(
+        'Flux 1.1 Pro Ultra does not accept width/height. Use aspectRatio, or the ' +
+        'black-forest-labs/flux-1.1-pro model for explicit dimensions.'
+      );
+    } else {
+      // Pro ignores width/height unless the ratio is "custom".
+      input.aspect_ratio = "custom";
+      input.width = size.width;
+      input.height = size.height;
     }
 
     if (options.seed !== undefined) input.seed = options.seed;

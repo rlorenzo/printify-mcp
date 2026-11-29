@@ -135,6 +135,8 @@ function mergePrintAreas(existingAreas: any[], printAreasData: Record<string, an
 
     return {
       variant_ids: area.variant_ids ?? [],
+      // The update replaces the whole group, so its background must be resent.
+      ...(area.background ? { background: area.background } : {}),
       placeholders: [...placeholders, ...incoming.filter((ph: any) => !present.has(ph.position))]
     };
   });

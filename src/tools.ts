@@ -4,7 +4,7 @@
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { PrintifyAPI, requireShop } from "./printify-api.js";
+import { PrintifyAPI } from "./printify-api.js";
 import { ReplicateClient } from "./replicate-client.js";
 import { DefaultsManager } from "./model-manager.js";
 import { mergeGenerationOptions } from "./generation-options.js";
@@ -657,12 +657,6 @@ export function registerTools(server: McpServer, ctx: PrintifyContext): void {
       const modelToUse = args.model || defaultsFor(ctx).getDefault('model');
       if (requiresImgbb(modelToUse) && !hasImgbbKey(process.env.IMGBB_API_KEY)) {
         return toolError(`ERROR: ${IMGBB_REQUIRED_MESSAGE}`);
-      }
-
-      try {
-        requireShop(ctx.printifyClient);
-      } catch (error: any) {
-        return toolError(error.message);
       }
 
       console.error(`Starting generate_and_upload_image with prompt: ${prompt}`);

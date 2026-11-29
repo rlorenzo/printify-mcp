@@ -3,7 +3,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { MAX_UPLOAD_BYTES, PrintifyAPI, requireShop } from '../printify-api.js';
+import { MAX_UPLOAD_BYTES, PrintifyAPI } from '../printify-api.js';
 import { describeError, formatErrorResponse, formatSuccessResponse, previewText, TIPS } from '../utils/error-handler.js';
 import { fileTooLargeMessage, normalizeFileUri, openConfined, validateFilePath } from '../utils/file-utils.js';
 import { saveDebugCopy } from './image-format.js';
@@ -154,8 +154,7 @@ export async function uploadImageToPrintify(
   source: string
 ) {
   try {
-    requireShop(printifyClient);
-
+    // No shop needed: uploads are account-level.
     const sourceType = determineImageSourceType(source);
     console.error(`Uploading image to Printify from ${sourceType} source`);
 

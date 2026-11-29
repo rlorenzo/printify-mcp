@@ -291,6 +291,19 @@ describe('updateProduct', () => {
       .toEqual(['img_new', 'img_new', 'img_new']);
   });
 
+  it('keeps a group background when merging artwork', async () => {
+    const { instance, updateOne, getOne } = api();
+    const product: any = threeGroupProduct();
+    product.print_areas[0].background = '#ff0000';
+    getOne.mockResolvedValue(product);
+
+    await instance.updateProduct('prod_9', { printAreas: { front: { position: 'front', imageId: 'img_new' } } });
+
+    const areas = updateOne.mock.calls[0][1].print_areas;
+    expect(areas[0].background).toBe('#ff0000');
+    expect(areas[1]).not.toHaveProperty('background');
+  });
+
   // switch_shop swaps the SDK client; the write must use the one the lookup used.
   it('writes through the client that fetched the product', async () => {
     const { instance, updateOne, getOne } = api();

@@ -105,14 +105,13 @@ describe('generate_and_upload_image', () => {
     expect(replicate.generateImage).not.toHaveBeenCalled();
   });
 
-  it('reports when no shop is selected', async () => {
+  it('uploads when no shop is selected', async () => {
     const h = harness({
       printifyClient: fakePrintify({ getCurrentShop: () => null }),
       replicateClient: fakeReplicate()
     });
     const res = await h.call('generate_and_upload_image', { prompt: 'x', fileName: 'f' });
-    expect(res.isError).toBe(true);
-    expect(res.content[0].text).toMatch(/shop/i);
+    expect(res.isError).toBeFalsy();
   });
 
   it('surfaces a generation failure', async () => {
