@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Changed
 - `create_order` requires `confirm: true`: a shop with automatic order
   approval sends the order to production and charges the account by itself.
@@ -28,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server.
 - `ReplicateClient.generateImage` honours its `modelId` argument and the
   stored `outputFormat` default.
+- On Linux, confined files are opened directory by directory without
+  following symlinks, so a directory swapped mid-open cannot redirect a read
+  or write outside `ALLOWED_FILE_DIR`.
 
 ## [0.2.0] - 2026-09-28
 
