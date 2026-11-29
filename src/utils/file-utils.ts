@@ -104,6 +104,14 @@ let warnedDefaultDir = false;
  * are compared by realpath so a symlink inside the directory cannot escape it.
  */
 export function validateFilePath(filePath: string, operation: 'read' | 'write'): string {
+  return confine(filePath, operation).resolved;
+}
+
+/** validateFilePath, plus the symlink-free paths of the sandbox root and the target. */
+function confine(
+  filePath: string,
+  operation: 'read' | 'write'
+): { resolved: string; realBase: string; realTarget: string } {
   if (!process.env.ALLOWED_FILE_DIR && !warnedDefaultDir) {
     warnedDefaultDir = true;
     console.error(`ALLOWED_FILE_DIR is not set; file access is confined to the working directory "${process.cwd()}".`);
@@ -112,9 +120,11 @@ export function validateFilePath(filePath: string, operation: 'read' | 'write'):
   const resolved = path.resolve(filePath);
 
   let inside = false;
+  let realBase = '';
+  let realTarget = '';
   try {
-    const realBase = realpathNearest(baseDir);
-    const realTarget = realpathNearest(resolved);
+    realBase = realpathNearest(baseDir);
+    realTarget = realpathNearest(resolved);
     const prefix = realBase.endsWith(path.sep) ? realBase : realBase + path.sep;
     inside = realTarget === realBase || realTarget.startsWith(prefix);
   } catch {
@@ -149,7 +159,7 @@ export function validateFilePath(filePath: string, operation: 'read' | 'write'):
     );
   }
 
-  return resolved;
+  return { resolved, realBase, realTarget };
 }
 
 /**
@@ -167,40 +177,90 @@ export function normalizeFileUri(source: string): string {
 }
 
 /**
+ * Linux only: open `realTarget` by walking down from the sandbox root one
+ * component at a time, each opened relative to the directory descriptor
+ * before it (through /proc/self/fd, Node's stand-in for openat) and never
+ * through a symlink. The object opened is therefore inside the sandbox by
+ * construction: a component swapped for a symlink fails the walk (ELOOP or
+ * ENOTDIR, depending on the kernel) instead of redirecting it, and nothing is
+ * opened, created or truncated outside. With `mkdirs`, missing directories
+ * are created the same way.
+ */
+function openBeneath(realBase: string, realTarget: string, flags: number, mkdirs: boolean): number {
+  const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
+  // "." when the target is the root itself.
+  const parts = (path.relative(realBase, realTarget) || '.').split(path.sep);
+  const name = parts.pop();
+
+  let dir = fs.openSync(realBase, O_RDONLY | O_DIRECTORY);
+  try {
+    for (const part of parts) {
+      const child = `/proc/self/fd/${dir}/${part}`;
+      // An existing directory is left alone; a symlink fails the open below.
+      if (mkdirs) fs.mkdirSync(child, { recursive: true });
+      const next = fs.openSync(child, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+      fs.closeSync(dir);
+      dir = next;
+    }
+    return fs.openSync(`/proc/self/fd/${dir}/${name}`, flags | O_NOFOLLOW);
+  } finally {
+    fs.closeSync(dir);
+  }
+}
+
+/**
+ * Open a path confined to ALLOWED_FILE_DIR. On Linux the open is
+ * directory-relative (openBeneath) and fails closed without procfs. Node has
+ * no openat or O_RESOLVE_BENEATH, so elsewhere the path is opened by name
+ * with O_NOFOLLOW and callers rely on verifyOpened; see there for the limit.
+ */
+function openInSandbox(filePath: string, mode: 'read' | 'write', flags: number): { fd: number; resolved: string } {
+  const { resolved, realBase, realTarget } = confine(filePath, mode);
+  const write = mode === 'write';
+  try {
+    if (process.platform === 'linux') {
+      if (!fs.existsSync('/proc/self/fd')) {
+        throw new Error(`File ${mode} denied: /proc is unavailable, so "${previewText(filePath)}" cannot be opened safely.`);
+      }
+      // The root is operator-configured, so trusted; the walk creates the rest.
+      if (write) fs.mkdirSync(realBase, { recursive: true });
+      return { fd: openBeneath(realBase, realTarget, flags, write), resolved };
+    }
+    if (write) ensureDirectoryExists(path.dirname(resolved));
+    return { fd: fs.openSync(resolved, flags | (fs.constants.O_NOFOLLOW || 0)), resolved };
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(`File not found: ${previewText(filePath)}`, { cause: error });
+    }
+    if (error?.code === 'ELOOP' || error?.code === 'ENOTDIR') {
+      throw new Error(
+        `File ${mode} denied: "${previewText(filePath)}" is a symbolic link, or its path crosses one or a non-directory.`,
+        { cause: error }
+      );
+    }
+    throw error;
+  }
+}
+
+/**
  * The open descriptor's stats, once the path still passes the sandbox check
  * and still names the file held open; otherwise something was swapped
  * between check and open.
  *
- * Those two checks look the path up again, so a process that swaps a parent
- * directory out for the open, back for the re-validation and out again for
- * the stat passes both. On Linux the kernel names the object the descriptor
- * holds (/proc/self/fd), and that name is what must be inside the sandbox,
- * which closes the race. Node has no openat/O_RESOLVE_BENEATH, so elsewhere
- * the double swap remains possible for a local process that can already
- * write inside ALLOWED_FILE_DIR.
+ * Off Linux this is the only defence against a swapped parent directory, and
+ * it is not airtight: both checks look the path up again, so a process that
+ * swaps the parent out for the open, back for the re-validation and out again
+ * for the stat passes both, and a write's O_CREAT may already have left an
+ * empty file outside. That takes a local process able to write inside
+ * ALLOWED_FILE_DIR. On Linux openInSandbox rules it out before this runs.
  */
 function verifyOpened(fd: number, filePath: string, resolved: string, mode: 'read' | 'write'): fs.Stats {
-  const denied = () => new Error(`File ${mode} denied: "${previewText(filePath)}" changed while it was being opened.`);
   const stats = fs.fstatSync(fd);
-
-  let opened: string | undefined;
-  try {
-    opened = fs.readlinkSync(`/proc/self/fd/${fd}`);
-  } catch {
-    // No procfs (macOS, Windows): the path checks below are what remains.
-  }
-  if (opened) {
-    try {
-      validateFilePath(opened, mode);
-    } catch {
-      // Not rethrown: its message quotes the outside path.
-      throw denied();
-    }
-  }
-
   validateFilePath(filePath, mode);
   const current = fs.statSync(resolved);
-  if (current.dev !== stats.dev || current.ino !== stats.ino) throw denied();
+  if (current.dev !== stats.dev || current.ino !== stats.ino) {
+    throw new Error(`File ${mode} denied: "${previewText(filePath)}" changed while it was being opened.`);
+  }
   return stats;
 }
 
@@ -212,12 +272,12 @@ function verifyOpened(fd: number, filePath: string, resolved: string, mode: 'rea
  * validateFilePath checks a path at one moment; opening that path again by
  * name later (sharp(path), readFileSync(path), openSync(path)) re-resolves it,
  * so a file or a parent directory swapped for a symlink in between would be
- * followed out of the sandbox. Here the file is opened once -- with
- * O_NOFOLLOW, which refuses a swapped final component on POSIX -- then the
- * path is re-validated and must still name the very file that was opened
- * (same device and inode), which catches a swapped parent directory -- see
- * verifyOpened for how far that holds per platform. Anything read afterwards
- * goes through the descriptor, never the name again.
+ * followed out of the sandbox. Here the file is opened once through
+ * openInSandbox -- directory-relative on Linux; elsewhere with O_NOFOLLOW,
+ * which refuses a swapped final component on POSIX -- then the path is
+ * re-validated and must still name the very file that was opened (same
+ * device and inode); see verifyOpened for how far that holds off Linux.
+ * Anything read afterwards goes through the descriptor, never the name again.
  *
  * On a filesystem that reports no inode numbers (0 for both sides) the
  * identity check cannot tell files apart and the re-validation is what
@@ -227,22 +287,9 @@ function verifyOpened(fd: number, filePath: string, resolved: string, mode: 'rea
  * they can reach the model, and resolving a relative path prefixes the cwd.
  */
 export function openConfined(filePath: string): { fd: number; resolved: string; stats: fs.Stats } {
-  const resolved = validateFilePath(filePath, 'read');
-
-  let fd: number;
-  try {
-    // O_NONBLOCK: opening a named pipe with no writer would otherwise block
-    // the whole server. Callers reject non-regular files from `stats`.
-    fd = fs.openSync(resolved, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') {
-      throw new Error(`File not found: ${previewText(filePath)}`, { cause: error });
-    }
-    if (error?.code === 'ELOOP') {
-      throw new Error(`File read denied: "${previewText(filePath)}" is a symbolic link.`, { cause: error });
-    }
-    throw error;
-  }
+  // O_NONBLOCK: opening a named pipe with no writer would otherwise block
+  // the whole server. Callers reject non-regular files from `stats`.
+  const { fd, resolved } = openInSandbox(filePath, 'read', fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
 
   try {
     return { fd, resolved, stats: verifyOpened(fd, filePath, resolved, 'read') };
@@ -286,16 +333,14 @@ export function readConfinedFile(filePath: string, maxBytes: number): { resolved
  * file still named by a path inside the sandbox (same device and inode), and
  * only then truncate and write through the descriptor. A parent directory
  * swapped for a symlink between check and open therefore costs an existing
- * outside target nothing; O_CREAT can still leave an empty file where none
- * existed. verifyOpened documents the race that remains off Linux.
+ * outside target nothing. On Linux nothing is created outside either;
+ * verifyOpened documents the race that remains elsewhere.
  */
 export function writeConfinedFile(filePath: string, data: Buffer): string {
-  const resolved = validateFilePath(filePath, 'write');
-  ensureDirectoryExists(path.dirname(resolved));
-
-  const fd = fs.openSync(
-    resolved,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0)
+  const { fd, resolved } = openInSandbox(
+    filePath,
+    'write',
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NONBLOCK || 0)
   );
   try {
     if (!verifyOpened(fd, filePath, resolved, 'write').isFile()) {

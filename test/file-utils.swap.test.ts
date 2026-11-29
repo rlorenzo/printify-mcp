@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 // `opensBeforeSwap` lets the swap land on a later open of the same upload.
 let swapBeforeOpen: ((p: string) => void) | undefined;
 let opensBeforeSwap = 0;
-let swapAfterOpen: (() => void) | undefined;
+let procMissing = false;
 
 vi.mock('fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('fs')>();
@@ -20,12 +20,9 @@ vi.mock('fs', async (importOriginal) => {
         swapBeforeOpen = undefined;
         swap(String(p));
       }
-      const fd = (actual.openSync as any)(p, ...rest);
-      const after = swapAfterOpen;
-      swapAfterOpen = undefined;
-      after?.();
-      return fd;
-    }) as typeof actual.openSync
+      return (actual.openSync as any)(p, ...rest);
+    }) as typeof actual.openSync,
+    existsSync: ((p: any) => (procMissing && String(p) === '/proc/self/fd' ? false : actual.existsSync(p))) as typeof actual.existsSync
   };
 });
 
@@ -47,7 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   swapBeforeOpen = undefined;
   opensBeforeSwap = 0;
-  swapAfterOpen = undefined;
+  procMissing = false;
   delete process.env.PRINTIFY_MCP_DEBUG;
   fs.rmSync(inside, { recursive: true, force: true });
   fs.rmSync(outside, { recursive: true, force: true });
@@ -122,34 +119,43 @@ describe('writeConfinedFile', () => {
   });
 });
 
-// The double swap: parent out for the open, back for the re-validation, with
-// the inside name made to share the outside file's inode so the identity
-// check passes too. Only the descriptor's own name gives it away.
-describe('double swap', () => {
-  it('refuses a descriptor that resolved outside even when the path checks pass', () => {
-    if (process.platform !== 'linux') return; // Needs /proc/self/fd.
-    const sandbox = path.join(inside, 'box');
-    const sub = path.join(sandbox, 'sub');
-    const out = path.join(inside, 'out'); // Same filesystem, so it can be hard-linked.
-    fs.mkdirSync(sub, { recursive: true });
-    fs.mkdirSync(out);
-    fs.writeFileSync(path.join(sub, 'a.png'), 'INSIDE');
-    fs.writeFileSync(path.join(out, 'a.png'), 'SECRET');
-    process.env.ALLOWED_FILE_DIR = sandbox;
-    try {
-      swapBeforeOpen = () => {
-        fs.renameSync(sub, path.join(sandbox, 'sub-orig'));
-        fs.symlinkSync(out, sub);
-      };
-      swapAfterOpen = () => {
-        fs.rmSync(sub);
-        fs.mkdirSync(sub);
-        fs.linkSync(path.join(out, 'a.png'), path.join(sub, 'a.png'));
-      };
-      expect(() => readConfinedFile(path.join(sub, 'a.png'), 1024)).toThrow(/denied/);
-    } finally {
-      delete process.env.ALLOWED_FILE_DIR;
-    }
+// Linux opens directory-relative, so nothing may be created outside even
+// when the parent is swapped; elsewhere O_CREAT can still leave an empty file.
+describe('writeConfinedFile on Linux', () => {
+  const linux = process.platform === 'linux';
+
+  it.runIf(linux)('creates no file outside when the parent is swapped', () => {
+    swapBeforeOpen = () => {
+      fs.renameSync(path.join(inside, 'sub'), path.join(inside, 'sub-orig'));
+      fs.symlinkSync(outside, path.join(inside, 'sub'));
+    };
+    expect(() => writeConfinedFile(path.join(inside, 'sub', 'new.png'), Buffer.from('NEW'))).toThrow(/denied/);
+    expect(fs.existsSync(path.join(outside, 'new.png'))).toBe(false);
+  });
+
+  it.runIf(linux)('creates no directories outside when the parent is swapped', () => {
+    swapBeforeOpen = () => {
+      fs.renameSync(path.join(inside, 'sub'), path.join(inside, 'sub-orig'));
+      fs.symlinkSync(outside, path.join(inside, 'sub'));
+    };
+    expect(() => writeConfinedFile(path.join(inside, 'sub', 'deep', 'er', 'new.png'), Buffer.from('NEW'))).toThrow(/denied/);
+    expect(fs.existsSync(path.join(outside, 'deep'))).toBe(false);
+  });
+
+  it.runIf(linux)('creates missing directories inside the sandbox', () => {
+    const target = path.join(inside, 'made', 'here', 'new.png');
+    writeConfinedFile(target, Buffer.from('NEW'));
+    expect(fs.readFileSync(target, 'utf8')).toBe('NEW');
+  });
+
+  // Without procfs there is no directory-relative open; refuse rather than
+  // fall back to opening by name.
+  it.runIf(linux)('fails closed when /proc is unavailable', () => {
+    procMissing = true;
+    const target = path.join(inside, 'sub', 'a.png');
+    expect(() => readConfinedFile(target, 1024)).toThrow(/denied/);
+    expect(() => writeConfinedFile(target, Buffer.from('NEW'))).toThrow(/denied/);
+    expect(fs.readFileSync(target, 'utf8')).toBe('INSIDE');
   });
 });
 

@@ -681,6 +681,13 @@ describe('initialize and getShops', () => {
     await expect(instance.getProducts()).rejects.toThrow(/Shop ID is not set/);
   });
 
+  it('unbinds a configured shop id when the account has no shops', async () => {
+    const instance = new PrintifyAPI('t', '99');
+    (instance as any).client = { shops: { list: vi.fn(async () => []) } };
+    await instance.initialize();
+    expect(instance.getCurrentShopId()).toBeFalsy();
+  });
+
   it('tolerates a non-array response', async () => {
     const instance = new PrintifyAPI('t');
     (instance as any).client = { shops: { list: vi.fn(async () => null) } };

@@ -220,7 +220,7 @@ export class PrintifyAPI {
 
     if (this.shops.length > 0 && !this.shopId) {
       this.setShopId(this.shops[0].id.toString());
-    } else if (this.shops.length > 0 && !this.getCurrentShop()) {
+    } else if (this.shopId && !this.getCurrentShop()) {
       // The lookup worked and the configured shop is not there. Unbind it, so
       // direct calls fail in requireShopId instead of reaching a shop this
       // client reports as unselected.
