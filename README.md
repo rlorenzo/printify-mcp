@@ -20,10 +20,8 @@ and features found while running a real shop:
   browsing, and publish-status reporting for custom sales channels.
 - **Library use:** importing the package does not start a server or load `.env`.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full list. The npm `latest` release is
-0.1.2, which predates the order, upload-library, and provider tools; install from
-source to get everything described below. Report problems on this fork's
-[issue tracker](https://github.com/rlorenzo/printify-mcp/issues).
+See [CHANGELOG.md](CHANGELOG.md) for the full list. Report problems on this
+fork's [issue tracker](https://github.com/rlorenzo/printify-mcp/issues).
 
 ## Features
 
