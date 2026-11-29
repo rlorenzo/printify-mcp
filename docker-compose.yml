@@ -11,7 +11,7 @@ services:
     # image: rlorenzo/printify-mcp:latest
     container_name: printify-mcp
     stdin_open: true  # Keep STDIN open for stdio transport
-    tty: true         # Allocate a pseudo-TTY
+    # No tty: a pseudo-TTY merges stderr logs into the stdout JSON-RPC stream.
     environment:
       - NODE_ENV=production
       # Option 1: Set environment variables directly (recommended)
