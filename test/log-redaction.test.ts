@@ -225,9 +225,10 @@ describe('PrintifyAPI logging', () => {
   // not only where it is later logged or returned.
   it('bounds the path quoted in a file-not-found error', async () => {
     const instance = new PrintifyAPI(TOKEN, '42');
-    // Long but under PATH_MAX, so it passes the sandbox check and reaches
+    // Over previewText's 200-char bound but well under macOS's 1024-byte
+    // PATH_MAX (cwd included), so it passes the sandbox check and reaches
     // the existence check instead of failing with ENAMETOOLONG first.
-    const error = await instance.uploadImage('a.png', 'dir/'.repeat(300) + 'x.png').catch((e: Error) => e);
+    const error = await instance.uploadImage('a.png', 'dir/'.repeat(100) + 'x.png').catch((e: Error) => e);
     expect((error as Error).cause).toBeInstanceOf(Error);
     const message = ((error as Error).cause as Error).message;
     expect(message).toMatch(/^File not found: .*\.\.\. \(\d+ chars\)$/);
