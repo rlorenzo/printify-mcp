@@ -324,15 +324,16 @@ function groupByVariants(profiles: any[]): any[][] {
  * the country, else its REST_OF_THE_WORLD profile. A group with neither does
  * not ship there, and the note says which variants those are.
  */
+const namesCountry = (profile: any, code: string): boolean => (profile.countries ?? []).includes(code);
+
 function profilesForCountry(profiles: any[], country: string): { matched: any[]; note?: string } {
-  const names = (profile: any, code: string) => (profile.countries ?? []).includes(code);
   const matched: any[] = [];
   let fellBack = 0;
   const unshipped: number[] = [];
 
   for (const group of groupByVariants(profiles)) {
-    const named = group.find((profile) => names(profile, country));
-    const rest = group.find((profile) => names(profile, 'REST_OF_THE_WORLD'));
+    const named = group.find((profile) => namesCountry(profile, country));
+    const rest = group.find((profile) => namesCountry(profile, 'REST_OF_THE_WORLD'));
     if (named) {
       matched.push(named);
     } else if (rest) {
