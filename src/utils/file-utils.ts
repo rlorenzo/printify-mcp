@@ -170,14 +170,37 @@ export function normalizeFileUri(source: string): string {
  * The open descriptor's stats, once the path still passes the sandbox check
  * and still names the file held open; otherwise something was swapped
  * between check and open.
+ *
+ * Those two checks look the path up again, so a process that swaps a parent
+ * directory out for the open, back for the re-validation and out again for
+ * the stat passes both. On Linux the kernel names the object the descriptor
+ * holds (/proc/self/fd), and that name is what must be inside the sandbox,
+ * which closes the race. Node has no openat/O_RESOLVE_BENEATH, so elsewhere
+ * the double swap remains possible for a local process that can already
+ * write inside ALLOWED_FILE_DIR.
  */
 function verifyOpened(fd: number, filePath: string, resolved: string, mode: 'read' | 'write'): fs.Stats {
+  const denied = () => new Error(`File ${mode} denied: "${previewText(filePath)}" changed while it was being opened.`);
   const stats = fs.fstatSync(fd);
+
+  let opened: string | undefined;
+  try {
+    opened = fs.readlinkSync(`/proc/self/fd/${fd}`);
+  } catch {
+    // No procfs (macOS, Windows): the path checks below are what remains.
+  }
+  if (opened) {
+    try {
+      validateFilePath(opened, mode);
+    } catch {
+      // Not rethrown: its message quotes the outside path.
+      throw denied();
+    }
+  }
+
   validateFilePath(filePath, mode);
   const current = fs.statSync(resolved);
-  if (current.dev !== stats.dev || current.ino !== stats.ino) {
-    throw new Error(`File ${mode} denied: "${previewText(filePath)}" changed while it was being opened.`);
-  }
+  if (current.dev !== stats.dev || current.ino !== stats.ino) throw denied();
   return stats;
 }
 
@@ -192,8 +215,9 @@ function verifyOpened(fd: number, filePath: string, resolved: string, mode: 'rea
  * followed out of the sandbox. Here the file is opened once -- with
  * O_NOFOLLOW, which refuses a swapped final component on POSIX -- then the
  * path is re-validated and must still name the very file that was opened
- * (same device and inode), which catches a swapped parent directory. Anything
- * read afterwards goes through the descriptor, never the name again.
+ * (same device and inode), which catches a swapped parent directory -- see
+ * verifyOpened for how far that holds per platform. Anything read afterwards
+ * goes through the descriptor, never the name again.
  *
  * On a filesystem that reports no inode numbers (0 for both sides) the
  * identity check cannot tell files apart and the re-validation is what
@@ -261,8 +285,9 @@ export function readConfinedFile(filePath: string, maxBytes: number): { resolved
  * openConfined: open without truncating, confirm the opened file is a regular
  * file still named by a path inside the sandbox (same device and inode), and
  * only then truncate and write through the descriptor. A parent directory
- * swapped for a symlink between check and open therefore costs the outside
- * target nothing, beyond an empty file created where none existed.
+ * swapped for a symlink between check and open therefore costs an existing
+ * outside target nothing; O_CREAT can still leave an empty file where none
+ * existed. verifyOpened documents the race that remains off Linux.
  */
 export function writeConfinedFile(filePath: string, data: Buffer): string {
   const resolved = validateFilePath(filePath, 'write');

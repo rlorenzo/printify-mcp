@@ -205,7 +205,7 @@ export class PrintifyAPI {
     return this.shopId;
   }
 
-  /** Fetch shops and select the first one when no shop ID was given. */
+  /** Fetch shops; select the first when no shop ID was given, and drop a given one that is not among them. */
   async initialize(): Promise<PrintifyShop[]> {
     console.error('Initializing Printify API client...');
 
@@ -220,6 +220,12 @@ export class PrintifyAPI {
 
     if (this.shops.length > 0 && !this.shopId) {
       this.setShopId(this.shops[0].id.toString());
+    } else if (this.shops.length > 0 && !this.getCurrentShop()) {
+      // The lookup worked and the configured shop is not there. Unbind it, so
+      // direct calls fail in requireShopId instead of reaching a shop this
+      // client reports as unselected.
+      console.error(`Configured shop ${this.shopId} is not among this API key's shops; no shop is selected.`);
+      this.setShopId('');
     }
 
     return this.shops;

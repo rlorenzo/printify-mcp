@@ -8,7 +8,8 @@ import * as path from 'path';
  * Map tool options onto the names the Replicate client expects.
  *
  * Aspect ratio and explicit dimensions are mutually exclusive: when a ratio is
- * given, width and height are omitted so the model receives only one.
+ * given, width and height are omitted so the model receives only one. With
+ * neither a ratio nor a full pair, sizing is left to the stored defaults.
  * `seed`, `safetyTolerance` and the model-specific flags use an explicit
  * undefined check so a deliberate 0 or false is not dropped.
  */
@@ -17,9 +18,11 @@ export function buildModelOptions(options: any = {}): Record<string, any> {
 
   if (options.aspectRatio) {
     modelOptions.aspectRatio = options.aspectRatio;
-  } else {
-    modelOptions.width = options.width || 1024;
-    modelOptions.height = options.height || 1024;
+  } else if (options.width && options.height) {
+    // Only a complete pair: inventing the missing side would turn one stored
+    // dimension into a size nobody asked for (which Ultra then rejects).
+    modelOptions.width = options.width;
+    modelOptions.height = options.height;
   }
 
   // Truthy checks: these have no meaningful zero value.

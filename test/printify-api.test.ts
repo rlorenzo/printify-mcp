@@ -672,6 +672,15 @@ describe('initialize and getShops', () => {
     expect(instance.getCurrentShopId()).toBe('11');
   });
 
+  // Left bound, direct calls would reach a shop getCurrentShop() calls unselected.
+  it('unbinds a configured shop id the account does not have', async () => {
+    const instance = new PrintifyAPI('t', '99');
+    (instance as any).client = { shops: { list: vi.fn(async () => shops) } };
+    await instance.initialize();
+    expect(instance.getCurrentShopId()).toBeFalsy();
+    await expect(instance.getProducts()).rejects.toThrow(/Shop ID is not set/);
+  });
+
   it('tolerates a non-array response', async () => {
     const instance = new PrintifyAPI('t');
     (instance as any).client = { shops: { list: vi.fn(async () => null) } };

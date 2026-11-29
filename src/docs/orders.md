@@ -26,7 +26,7 @@ Nothing is ordered by these tools.
 
 ## Placing an order
 
-`create_order` requires `confirm: true`. With manual order approval the order stays on hold and nothing is charged yet; a shop with automatic approval (Printify's default for new shops, after 24 hours) sends it to production and **charges the account** by itself. Shipping is `standard` unless `shippingMethod` says `priority`, `printify_express` (Printify Express, eligible products only) or `economy`.
+`create_order` requires `confirm: true`. With manual order approval the order stays on hold and nothing is charged yet; a shop with automatic approval (as little as 1 hour after creation; 24 hours is Printify's default for new shops) sends it to production and **charges the account** by itself. Shipping is `standard` unless `shippingMethod` says `priority`, `printify_express` (Printify Express, eligible products only) or `economy`.
 
 ```javascript
 create_order({

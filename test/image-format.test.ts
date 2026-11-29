@@ -2,8 +2,11 @@ import { describe, it, expect, vi } from 'vitest';
 import { buildModelOptions, mimeTypeFor, extensionFor, withExtension, applyOutputFormat } from '../src/services/image-format.js';
 
 describe('buildModelOptions', () => {
-  it('defaults to 1024x1024 when nothing is given', () => {
-    expect(buildModelOptions()).toEqual({ width: 1024, height: 1024, outputFormat: 'png' });
+  // Sizing is left to the stored defaults; a lone dimension is not padded
+  // into a pair nobody asked for.
+  it('sends no size without a ratio or a full width/height pair', () => {
+    expect(buildModelOptions()).toEqual({ outputFormat: 'png' });
+    expect(buildModelOptions({ width: 800 })).toEqual({ outputFormat: 'png' });
   });
 
   // Ratio and explicit size are mutually exclusive on the wire.

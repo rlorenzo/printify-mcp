@@ -301,7 +301,7 @@ export async function createOrder(
         'External Id': externalId
       }),
       tips: [
-        'The order may have been created even though this call failed; check recent on-hold orders with list_orders before retrying',
+        'The order may have been created even though this call failed, and automatic approval may already have moved it out of on-hold; before retrying, look for the External Id with list_orders across every status',
         'Identify each item by productId + variantId, by printProviderId + blueprintId + variantId with printAreas, or by sku',
         'The address needs a name, street, city, zip and country',
         TIPS.apiKey,
@@ -353,7 +353,7 @@ export async function createOrder(
             Items: input.lineItems.reduce((n, item) => n + item.quantity, 0)
           },
           'With manual order approval the order stays on hold, uncharged, until send_order_to_production. ' +
-          'With automatic approval (the default for new shops, after 24 hours) Printify sends it to ' +
+          'With automatic approval (as little as 1 hour after creation; 24 hours by default for new shops) Printify sends it to ' +
           'production and charges the account by itself. Review it with get_order; cancel_order drops it while it is still on hold.'
         )
       };
