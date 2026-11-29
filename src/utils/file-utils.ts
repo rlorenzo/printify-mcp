@@ -185,6 +185,11 @@ export function normalizeFileUri(source: string): string {
  * ENOTDIR, depending on the kernel) instead of redirecting it, and nothing is
  * opened, created or truncated outside. With `mkdirs`, missing directories
  * are created the same way.
+ *
+ * Not covered, as with openat itself: a directory renamed out of the sandbox
+ * after its descriptor is opened takes the walk with it. That needs a process
+ * with write access to the outside destination as well, which could already
+ * create files there itself.
  */
 function openBeneath(realBase: string, realTarget: string, flags: number, mkdirs: boolean): number {
   const { O_RDONLY, O_DIRECTORY, O_NOFOLLOW } = fs.constants;
