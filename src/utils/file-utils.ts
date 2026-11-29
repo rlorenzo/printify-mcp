@@ -167,6 +167,21 @@ export function normalizeFileUri(source: string): string {
 }
 
 /**
+ * The open descriptor's stats, once the path still passes the sandbox check
+ * and still names the file held open; otherwise something was swapped
+ * between check and open.
+ */
+function verifyOpened(fd: number, filePath: string, resolved: string, mode: 'read' | 'write'): fs.Stats {
+  const stats = fs.fstatSync(fd);
+  validateFilePath(filePath, mode);
+  const current = fs.statSync(resolved);
+  if (current.dev !== stats.dev || current.ino !== stats.ino) {
+    throw new Error(`File ${mode} denied: "${previewText(filePath)}" changed while it was being opened.`);
+  }
+  return stats;
+}
+
+/**
  * Open a file confined to ALLOWED_FILE_DIR, checking the file actually opened
  * rather than only the path. The caller owns the returned descriptor and must
  * close it.
@@ -192,7 +207,9 @@ export function openConfined(filePath: string): { fd: number; resolved: string; 
 
   let fd: number;
   try {
-    fd = fs.openSync(resolved, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0));
+    // O_NONBLOCK: opening a named pipe with no writer would otherwise block
+    // the whole server. Callers reject non-regular files from `stats`.
+    fd = fs.openSync(resolved, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
   } catch (error: any) {
     if (error?.code === 'ENOENT') {
       throw new Error(`File not found: ${previewText(filePath)}`, { cause: error });
@@ -204,16 +221,7 @@ export function openConfined(filePath: string): { fd: number; resolved: string; 
   }
 
   try {
-    const stats = fs.fstatSync(fd);
-
-    // The path must still pass the sandbox check and still name the file we
-    // hold open; otherwise something was swapped between check and open.
-    validateFilePath(filePath, 'read');
-    const current = fs.statSync(resolved);
-    if (current.dev !== stats.dev || current.ino !== stats.ino) {
-      throw new Error(`File read denied: "${previewText(filePath)}" changed while it was being opened.`);
-    }
-    return { fd, resolved, stats };
+    return { fd, resolved, stats: verifyOpened(fd, filePath, resolved, 'read') };
   } catch (error) {
     fs.closeSync(fd);
     throw error;
@@ -243,6 +251,35 @@ export function readConfinedFile(filePath: string, maxBytes: number): { resolved
       throw new Error(fileTooLargeMessage(stats.size, maxBytes));
     }
     return { resolved, data: fs.readFileSync(fd) };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Write a whole file confined to ALLOWED_FILE_DIR, the write-side twin of
+ * openConfined: open without truncating, confirm the opened file is a regular
+ * file still named by a path inside the sandbox (same device and inode), and
+ * only then truncate and write through the descriptor. A parent directory
+ * swapped for a symlink between check and open therefore costs the outside
+ * target nothing, beyond an empty file created where none existed.
+ */
+export function writeConfinedFile(filePath: string, data: Buffer): string {
+  const resolved = validateFilePath(filePath, 'write');
+  ensureDirectoryExists(path.dirname(resolved));
+
+  const fd = fs.openSync(
+    resolved,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0)
+  );
+  try {
+    if (!verifyOpened(fd, filePath, resolved, 'write').isFile()) {
+      throw new Error(`File write denied: "${previewText(filePath)}" is not a regular file.`);
+    }
+    fs.ftruncateSync(fd);
+    // writeFileSync loops until the whole buffer is written.
+    fs.writeFileSync(fd, data);
+    return resolved;
   } finally {
     fs.closeSync(fd);
   }

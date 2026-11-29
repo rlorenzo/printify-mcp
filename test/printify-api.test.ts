@@ -291,6 +291,21 @@ describe('updateProduct', () => {
       .toEqual(['img_new', 'img_new', 'img_new']);
   });
 
+  // switch_shop swaps the SDK client; the write must use the one the lookup used.
+  it('writes through the client that fetched the product', async () => {
+    const { instance, updateOne, getOne } = api();
+    getOne.mockImplementation(async () => { instance.setShopId('999'); return threeGroupProduct() as any; });
+
+    await instance.updateProduct('prod_9', { printAreas: { front: { position: 'front', imageId: 'img_new' } } });
+    expect(updateOne).toHaveBeenCalledOnce();
+  });
+
+  it.each(['getProduct', 'deleteProduct', 'publishProduct', 'updateProduct'] as const)(
+    '%s rejects a product id with URL syntax', async (method) => {
+      const { instance } = api();
+      await expect((instance as any)[method]('abc/../../x', {})).rejects.toThrow(/plain id/);
+    });
+
   it('leaves placements the update did not mention alone', async () => {
     const { instance, updateOne, getOne } = api();
     getOne.mockResolvedValue(threeGroupProduct() as any);
@@ -847,12 +862,11 @@ describe('getVariants', () => {
   });
 
   // The ids come from the model; they must not be able to reshape the path.
-  it('encodes the ids in the request path', async () => {
+  it.each([{ showOutOfStock: true }, {}])('rejects ids that are not numeric (%o)', async (options) => {
     const request = vi.fn(async () => ({ variants: [] }));
     const { instance } = api({ catalog: { request } });
-    await instance.getVariants('12/../../shops', '29?x=1', { showOutOfStock: true });
-    expect(request.mock.calls[0][0]).toBe(
-      '/v1/catalog/blueprints/12%2F..%2F..%2Fshops/print_providers/29%3Fx%3D1/variants.json'
-    );
+    await expect(instance.getVariants('12/../../shops', '29', options)).rejects.toThrow(/numeric id/);
+    await expect(instance.getVariants('12', '29?x=1', options)).rejects.toThrow(/numeric id/);
+    expect(request).not.toHaveBeenCalled();
   });
 });

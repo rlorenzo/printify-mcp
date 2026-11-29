@@ -26,12 +26,13 @@ Nothing is ordered by these tools.
 
 ## Placing an order
 
-`create_order` creates the order on hold; nothing is charged yet. Shipping is `standard` unless `shippingMethod` says `priority`, `printify_express` (Printify Express, eligible products only) or `economy`.
+`create_order` requires `confirm: true`. With manual order approval the order stays on hold and nothing is charged yet; a shop with automatic approval (Printify's default for new shops, after 24 hours) sends it to production and **charges the account** by itself. Shipping is `standard` unless `shippingMethod` says `priority`, `printify_express` (Printify Express, eligible products only) or `economy`.
 
 ```javascript
 create_order({
   lineItems: [{ productId: "5bfd0b66a342bcc9b5563216", variantId: 17887, quantity: 1 }],
-  address: { firstName: "Ada", lastName: "Lovelace", address1: "1 Main St", city: "Brooklyn", zip: "11221", country: "US", region: "NY" }
+  address: { firstName: "Ada", lastName: "Lovelace", address1: "1 Main St", city: "Brooklyn", zip: "11221", country: "US", region: "NY" },
+  confirm: true
 })
 ```
 

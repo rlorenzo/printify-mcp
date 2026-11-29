@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { execFileSync } from 'node:child_process';
 
 // A check-then-use race can't be timed from outside, so the swap is staged
 // inside openSync: validation has already passed, the open is about to run.
@@ -24,7 +25,7 @@ vi.mock('fs', async (importOriginal) => {
 });
 
 const fs = await import('fs');
-const { readConfinedFile } = await import('../src/utils/file-utils.js');
+const { readConfinedFile, writeConfinedFile } = await import('../src/utils/file-utils.js');
 const { PrintifyAPI } = await import('../src/printify-api.js');
 const { uploadImageToPrintify } = await import('../src/services/printify-uploader.js');
 
@@ -73,6 +74,45 @@ describe('readConfinedFile', () => {
       fs.symlinkSync(outside, path.join(inside, 'sub'));
     };
     expect(() => readConfinedFile(target, 1024)).toThrow(/denied/);
+  });
+});
+
+// A FIFO with no writer blocks a plain read-only open forever, freezing the
+// whole stdio server; it must be refused instead.
+describe('named pipes', () => {
+  it('refuses a named pipe without blocking', () => {
+    if (process.platform === 'win32') return;
+    const fifo = path.join(inside, 'sub', 'pipe.png');
+    execFileSync('mkfifo', [fifo]);
+    expect(() => readConfinedFile(fifo, 1024)).toThrow(/Not a regular file/);
+  });
+
+  it('refuses to write to a named pipe without blocking', () => {
+    if (process.platform === 'win32') return;
+    const fifo = path.join(inside, 'sub', 'out-pipe.png');
+    execFileSync('mkfifo', [fifo]);
+    // No reader: the non-blocking open itself fails (ENXIO) instead of hanging.
+    expect(() => writeConfinedFile(fifo, Buffer.from('NEW'))).toThrow();
+  });
+});
+
+describe('writeConfinedFile', () => {
+  it('replaces a file inside the sandbox', () => {
+    const target = path.join(inside, 'sub', 'a.png');
+    writeConfinedFile(target, Buffer.from('NEW'));
+    expect(fs.readFileSync(target, 'utf8')).toBe('NEW');
+  });
+
+  // The open follows the swapped parent; the target must not be truncated
+  // before the post-open check rejects it.
+  it('leaves an outside file intact when the parent is swapped after validation', () => {
+    const target = path.join(inside, 'sub', 'a.png');
+    swapBeforeOpen = () => {
+      fs.renameSync(path.join(inside, 'sub'), path.join(inside, 'sub-orig'));
+      fs.symlinkSync(outside, path.join(inside, 'sub'));
+    };
+    expect(() => writeConfinedFile(target, Buffer.from('NEW'))).toThrow(/denied/);
+    expect(fs.readFileSync(path.join(outside, 'a.png'), 'utf8')).toBe('SECRET');
   });
 });
 

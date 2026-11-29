@@ -143,7 +143,7 @@ describe('createOrder', () => {
     expect(sent.external_id).toMatch(/^[0-9a-f-]{36}$/);
     const text = result.response!.content[0].text;
     expect(text).toContain('**Order Id**: "ord_9"');
-    expect(text).toContain('nothing has been charged');
+    expect(text).toContain('automatic approval');
   });
 
   it.each([

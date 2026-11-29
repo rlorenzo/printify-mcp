@@ -345,15 +345,16 @@ export async function createOrder(
       return {
         order: created,
         response: formatSuccessResponse(
-          'Order Created (On Hold)',
+          'Order Created',
           {
             'Order Id': created?.id,
             'External Id': externalId,
             'Shipping Method': input.shippingMethod ?? 'standard',
             Items: input.lineItems.reduce((n, item) => n + item.quantity, 0)
           },
-          'The order is on hold and nothing has been charged. Review it with get_order, then ' +
-          'send_order_to_production to have it printed, or cancel_order to drop it.'
+          'With manual order approval the order stays on hold, uncharged, until send_order_to_production. ' +
+          'With automatic approval (the default for new shops, after 24 hours) Printify sends it to ' +
+          'production and charges the account by itself. Review it with get_order; cancel_order drops it while it is still on hold.'
         )
       };
     }

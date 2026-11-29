@@ -12,7 +12,7 @@ import { stageOnImgbb, requiresImgbb, hasImgbbKey, IMGBB_REQUIRED_MESSAGE } from
 import { saveDebugCopy } from "./services/image-format.js";
 import { generateImage } from "./services/image-generator.js";
 import { boundErrorText, describeError, formatSuccessResponse, previewText, textResponse } from "./utils/error-handler.js";
-import { ensureDirectoryExists, validateFilePath } from "./utils/file-utils.js";
+import { validateFilePath, writeConfinedFile } from "./utils/file-utils.js";
 import * as shops from "./services/printify-shops.js";
 import * as products from "./services/printify-products.js";
 import * as blueprints from "./services/printify-blueprints.js";
@@ -21,7 +21,6 @@ import * as uploads from "./services/printify-uploads.js";
 import { uploadImageToPrintify, determineImageSourceType } from "./services/printify-uploader.js";
 import axios from "axios";
 import FormData from "form-data";
-import * as fs from "fs";
 import * as path from "path";
 import { readFile } from "fs/promises";
 import { fileURLToPath } from "url";
@@ -461,10 +460,11 @@ export function registerTools(server: McpServer, ctx: PrintifyContext): void {
           "calculate_order_shipping quotes it as \"Printify Express\""),
       externalId: z.string().optional().describe("Your own id for the order; generated when omitted"),
       label: z.string().optional().describe("A label shown on the order in Printify"),
-      sendShippingNotification: z.boolean().optional().describe("Have Printify email the recipient when it ships (default false)")
+      sendShippingNotification: z.boolean().optional().describe("Have Printify email the recipient when it ships (default false)"),
+      confirm: z.literal(true).describe("Must be true: a shop with automatic order approval sends the order to production and charges the Printify account without a further call")
     },
-    { title: "Create order (on hold)", destructiveHint: false, idempotentHint: false },
-    withPrintify((client, args) => orders.createOrder(client, args))
+    { title: "Create order (may be charged automatically)", destructiveHint: true, idempotentHint: false },
+    withPrintify((client, { confirm: _confirm, ...args }) => orders.createOrder(client, args))
   );
 
   server.tool(
@@ -753,24 +753,8 @@ export function registerTools(server: McpServer, ctx: PrintifyContext): void {
       const { buffer: imageBuffer, dimensions } = generated;
 
       try {
-        // Re-validate after the (slow) Replicate call, in case outputPath was
-        // swapped for a symlink out of ALLOWED_FILE_DIR meanwhile.
-        outputPath = validateFilePath(rawOutputPath, 'write');
-        ensureDirectoryExists(path.dirname(outputPath));
-
-        // O_NOFOLLOW makes a symlink swapped in after that check fail with
-        // ELOOP on POSIX. It is undefined on Windows, where the revalidation
-        // above is the only protection.
-        const fd = fs.openSync(
-          outputPath,
-          fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0)
-        );
-        try {
-          // writeFileSync loops until the whole buffer is written.
-          fs.writeFileSync(fd, imageBuffer);
-        } finally {
-          fs.closeSync(fd);
-        }
+        // Re-validates after the (slow) Replicate call, and again on the opened file.
+        outputPath = writeConfinedFile(rawOutputPath, imageBuffer);
 
         return formatSuccessResponse(
           'Image Generated Successfully',
