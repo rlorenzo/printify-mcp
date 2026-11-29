@@ -5,6 +5,24 @@ assistants such as Claude manage a [Printify](https://printify.com) shop: browse
 the catalog, create and publish products, and generate designs with Replicate's
 Flux models.
 
+## About this fork
+
+This is a maintained fork of [TSavo/printify-mcp](https://github.com/TSavo/printify-mcp),
+published as `@rlorenzo/printify-mcp`. It keeps the upstream tools and adds fixes
+and features found while running a real shop:
+
+- **Hardening:** local uploads and generated images are confined to `ALLOWED_FILE_DIR`,
+  the API token is never logged, error output is bounded, and print-area input is
+  validated.
+- **Product fixes:** `update_product` no longer flattens per-variant print areas,
+  and `get_product` returns the full record.
+- **New tools:** orders, shipping quotes, the upload library, print provider
+  browsing, and publish-status reporting for custom sales channels.
+- **Library use:** importing the package does not start a server or load `.env`.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full list. Report problems on this
+fork's [issue tracker](https://github.com/rlorenzo/printify-mcp/issues).
+
 ## Features
 
 - **Shops:** list shops and switch the active one
@@ -197,8 +215,8 @@ client), `src/services/` (uploads, products, catalog, image generation),
 
 ## Contributing
 
-Pull requests are welcome.
+Pull requests are welcome on this fork.
 
 ## License
 
-ISC
+ISC. Original work copyright TSavo; see [LICENSE](LICENSE).
